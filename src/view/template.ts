@@ -26,6 +26,59 @@ export const TEMPLATE = `<!DOCTYPE html>
             margin: 0 0 8px 0;
             font-weight: 400;
             color: var(--vscode-editor-foreground, #d4d4d4);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .header-actions {
+            display: flex;
+            gap: 4px;
+        }
+        .eye-btn {
+            background: none;
+            border: none;
+            color: var(--vscode-descriptionForeground, #858585);
+            cursor: pointer;
+            font-size: 14px;
+            padding: 2px;
+            border-radius: 2px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 20px;
+            height: 20px;
+        }
+        .eye-btn:hover {
+            color: var(--vscode-textLink-foreground, #3794ff);
+            background-color: var(--vscode-list-hoverBackground, #2a2d2e);
+        }
+        .eye-btn.active {
+            color: var(--vscode-textLink-foreground, #3794ff);
+        }
+        .global-references {
+            margin-top: 8px;
+        }
+        .global-references-header {
+            font-size: 11px;
+            font-weight: 500;
+            color: var(--vscode-descriptionForeground, #858585);
+            margin: 8px 0 4px 0;
+            display: flex;
+            align-items: center;
+        }
+        .global-references-header::before {
+            content: '';
+            flex: 1;
+            height: 1px;
+            background-color: var(--vscode-panel-border, #3e3e42);
+            margin-right: 8px;
+        }
+        .global-references-header::after {
+            content: '';
+            flex: 1;
+            height: 1px;
+            background-color: var(--vscode-panel-border, #3e3e42);
+            margin-left: 8px;
         }
         .empty-state {
             text-align: center;
@@ -246,11 +299,25 @@ export const TEMPLATE = `<!DOCTYPE html>
 </head>
 <body>
     <div class="container">
-        <h1>File References</h1>
+        <h1>
+            <span>File References</span>
+            <div class="header-actions">
+                <button id="toggle-all-references-btn" class="eye-btn" title="显示全部引用">
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+                        <path d="M8 2C4.5 2 1.5 4 0 7c1.5 3 4.5 5 8 5s6.5-2 8-5c-1.5-3-4.5-5-8-5zm0 8.5c-1.9 0-3.5-1.6-3.5-3.5S6.1 3.5 8 3.5s3.5 1.6 3.5 3.5S9.9 10.5 8 10.5z"/>
+                        <circle cx="8" cy="7" r="2"/>
+                    </svg>
+                </button>
+            </div>
+        </h1>
         <div id="empty-state" class="empty-state">
             <p>No references yet. Add your first reference!</p>
         </div>
         <ul id="references-list" class="references-list"></ul>
+        <div id="global-references-container" class="global-references" style="display: none;">
+            <div class="global-references-header">全局引用</div>
+            <ul id="global-references-list" class="references-list"></ul>
+        </div>
         <div class="actions-bar">
             <button id="show-storage-btn" class="action-btn">Show Storage Location</button>
         </div>
@@ -277,6 +344,8 @@ export const TEMPLATE = `<!DOCTYPE html>
     <script>
         const vscode = acquireVsCodeApi();
         let references = [];
+        let globalReferences = [];
+        let showAllReferences = false;
         let draggedItem = null;
         let currentEditingId = null;
 
@@ -288,6 +357,14 @@ export const TEMPLATE = `<!DOCTYPE html>
         if (showStorageBtn) {
             showStorageBtn.addEventListener('click', () => {
                 vscode.postMessage({ command: 'showStorageLocation' });
+            });
+        }
+
+        // 添加切换显示全部引用按钮事件
+        const toggleAllReferencesBtn = document.getElementById('toggle-all-references-btn');
+        if (toggleAllReferencesBtn) {
+            toggleAllReferencesBtn.addEventListener('click', () => {
+                vscode.postMessage({ command: 'toggleShowAllReferences' });
             });
         }
 
@@ -352,84 +429,180 @@ export const TEMPLATE = `<!DOCTYPE html>
             const message = event.data;
             switch (message.command) {
                 case 'updateReferences':
-                    references = message.references;
+                    references = message.primaryReferences || [];
+                    globalReferences = message.secondaryReferences || [];
+                    showAllReferences = message.showAllReferences || false;
                     renderReferences();
+                    updateToggleButton(message.currentDataSource, message.hasWorkspaceFile);
+                    updateSectionHeaders(message.primaryLabel, message.secondaryLabel);
                     break;
             }
         });
-
+        
+        // 更新区域标题
+        function updateSectionHeaders(primaryLabel, secondaryLabel) {
+            // 更新主区域标题
+            const mainTitle = document.querySelector('h1 span');
+            if (mainTitle && primaryLabel) {
+                mainTitle.textContent = 'File References - ' + primaryLabel;
+            }
+            
+            // 更新次要区域标题
+            const secondaryHeader = document.querySelector('.global-references-header');
+            if (secondaryHeader && secondaryLabel) {
+                secondaryHeader.textContent = secondaryLabel;
+            }
+        }
+        
+        // 更新切换按钮状态
+        function updateToggleButton(currentDataSource, hasWorkspaceFile) {
+            const toggleBtn = document.getElementById('toggle-all-references-btn');
+            if (toggleBtn) {
+                // 如果工作空间引用文件不存在，则隐藏切换按钮
+                if (!hasWorkspaceFile) {
+                    toggleBtn.style.display = 'none';
+                } else {
+                    toggleBtn.style.display = 'block';
+                    if (showAllReferences) {
+                        toggleBtn.classList.add('active');
+                        toggleBtn.title = '仅显示当前数据源';
+                    } else {
+                        toggleBtn.classList.remove('active');
+                        toggleBtn.title = '显示全部引用';
+                    }
+                }
+            }
+        }
+        
+        // 更新区域标题
+        function updateSectionHeaders(primaryLabel, secondaryLabel) {
+            // 更新主区域标题
+            const mainTitle = document.querySelector('h1 span');
+            if (mainTitle && primaryLabel) {
+                mainTitle.textContent = 'File References - ' + primaryLabel;
+            }
+            
+            // 更新次要区域标题
+            const secondaryHeader = document.querySelector('.global-references-header');
+            if (secondaryHeader && secondaryLabel) {
+                secondaryHeader.textContent = secondaryLabel;
+            }
+        }
+  
         // 渲染引用列表
         function renderReferences() {
             const list = document.getElementById('references-list');
+            const globalList = document.getElementById('global-references-list');
+            const globalContainer = document.getElementById('global-references-container');
             const emptyState = document.getElementById('empty-state');
 
-            if (references.length === 0) {
+            // 渲染主要引用列表
+            if (references.length === 0 && (!showAllReferences || globalReferences.length === 0)) {
                 list.style.display = 'none';
                 emptyState.style.display = 'block';
-                return;
+            } else {
+                list.style.display = 'block';
+                emptyState.style.display = 'none';
             }
 
-            list.style.display = 'block';
-            emptyState.style.display = 'none';
-
             list.innerHTML = '';
-
             references.forEach(reference => {
-                const li = document.createElement('li');
-                li.className = 'reference-item';
-                li.draggable = true;
-                li.dataset.id = reference.id;
-                li.dataset.type = reference.type;
+                createReferenceElement(list, reference);
+            });
 
-                // 设置拖拽事件
+            // 渲染全局引用列表
+            if (showAllReferences) {
+                globalContainer.style.display = 'block';
+                globalList.innerHTML = '';
+                globalReferences.forEach(reference => {
+                    createReferenceElement(globalList, reference, true);
+                });
+            } else {
+                globalContainer.style.display = 'none';
+            }
+        }
+
+        // 创建引用元素
+        function createReferenceElement(parentList, reference, isGlobal = false) {
+            const li = document.createElement('li');
+            li.className = 'reference-item';
+            li.draggable = !isGlobal; // 全局引用不可拖拽
+            li.dataset.id = reference.id;
+            li.dataset.type = reference.type;
+
+            // 设置拖拽事件（仅对非全局引用）
+            if (!isGlobal) {
                 li.addEventListener('dragstart', handleDragStart);
                 li.addEventListener('dragover', handleDragOver);
                 li.addEventListener('dragenter', handleDragEnter);
                 li.addEventListener('dragleave', handleDragLeave);
                 li.addEventListener('drop', handleDrop);
                 li.addEventListener('dragend', handleDragEnd);
+            }
 
-                // 点击跳转
-                li.addEventListener('click', (e) => {
-                    if (!e.target.classList.contains('delete-btn') && !e.target.classList.contains('edit-btn')) {
-                        vscode.postMessage({ command: 'jumpToReference', id: reference.id });
-                    }
-                });
+            // 点击跳转
+            li.addEventListener('click', (e) => {
+                if (!e.target.classList.contains('delete-btn') && !e.target.classList.contains('edit-btn')) {
+                    vscode.postMessage({ command: 'jumpToReference', id: reference.id });
+                }
+            });
 
-                // 使用DOM API创建元素，避免模板字面量语法错误
-                const titleH3 = document.createElement('h3');
-                titleH3.className = 'reference-title';
-                titleH3.textContent = reference.title;
+            // 使用DOM API创建元素，避免模板字面量语法错误
+            const titleH3 = document.createElement('h3');
+            titleH3.className = 'reference-title';
+            titleH3.textContent = reference.title;
 
-                // 创建操作栏
-                const actionsDiv = document.createElement('div');
-                actionsDiv.className = 'reference-actions';
+            // 创建操作栏
+            const actionsDiv = document.createElement('div');
+            actionsDiv.className = 'reference-actions';
 
-                // 编辑按钮
+            // 编辑按钮（仅对非全局引用）
+            if (!isGlobal) {
                 const editBtn = document.createElement('button');
                 editBtn.className = 'edit-btn';
                 editBtn.textContent = '编辑';
                 editBtn.onclick = function() {
                     showModal(reference.id, reference.title);
                 };
+                actionsDiv.appendChild(editBtn);
+            }
 
-                // 删除按钮
+            // 删除按钮（仅对非全局引用）
+            if (!isGlobal) {
                 const deleteBtn = document.createElement('button');
                 deleteBtn.className = 'delete-btn';
                 deleteBtn.textContent = '×';
                 deleteBtn.onclick = function() {
                     vscode.postMessage({ command: 'deleteReference', id: reference.id });
                 };
-
-                // 组装元素
-                actionsDiv.appendChild(editBtn);
                 actionsDiv.appendChild(deleteBtn);
-                
-                li.appendChild(titleH3);
-                li.appendChild(actionsDiv);
+            }
 
-                list.appendChild(li);
-            });
+            // 组装元素
+            li.appendChild(titleH3);
+            li.appendChild(actionsDiv);
+
+            parentList.appendChild(li);
+        }
+
+        // 更新切换按钮状态
+        function updateToggleButton(currentDataSource, hasWorkspaceFile) {
+            const toggleBtn = document.getElementById('toggle-all-references-btn');
+            if (toggleBtn) {
+                // 如果工作空间引用文件不存在，则隐藏切换按钮
+                if (!hasWorkspaceFile) {
+                    toggleBtn.style.display = 'none';
+                } else {
+                    toggleBtn.style.display = 'block';
+                    if (showAllReferences) {
+                        toggleBtn.classList.add('active');
+                        toggleBtn.title = '仅显示当前数据源';
+                    } else {
+                        toggleBtn.classList.remove('active');
+                        toggleBtn.title = '显示全部引用';
+                    }
+                }
+            }
         }
 
         // 删除引用

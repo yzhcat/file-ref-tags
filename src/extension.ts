@@ -9,6 +9,8 @@ import { ReferenceItem } from './types/referenct';
 // 数据管理类
 class ReferenceDataManager {
 	private references: ReferenceItem[] = [];
+	private globalReferences: ReferenceItem[] = [];
+	private workspaceReferences: ReferenceItem[] = [];
 	private storagePath: string;
 	private workspaceStoragePath: string | undefined;
 	private forceUseGlobal: boolean = false; // 强制使用全局存储的标志
@@ -62,25 +64,42 @@ class ReferenceDataManager {
 	// 加载引用数据
 	private loadReferences(): void {
 		try {
-			let dataLoaded = false;
-			
-			// 如果没有强制使用全局存储，且工作空间有 references.json，则加载工作空间的
-			if (!this.forceUseGlobal && this.workspaceStoragePath && fs.existsSync(this.workspaceStoragePath)) {
-				const data = fs.readFileSync(this.workspaceStoragePath, 'utf8');
-				this.references = JSON.parse(data);
-				dataLoaded = true;
-				console.log(`Loaded references from workspace: ${this.workspaceStoragePath}`);
-			}
-			
-			// 如果强制使用全局存储，或者工作空间没有 references.json，则加载全局的
-			if (!dataLoaded && fs.existsSync(this.storagePath)) {
+			// 始终加载全局引用
+			if (fs.existsSync(this.storagePath)) {
 				const data = fs.readFileSync(this.storagePath, 'utf8');
-				this.references = JSON.parse(data);
-				console.log(`Loaded references from global storage: ${this.storagePath}`);
+				this.globalReferences = JSON.parse(data);
+				console.log(`Loaded global references from: ${this.storagePath}`);
+			} else {
+				this.globalReferences = [];
 			}
+			
+			// 如果工作空间有 references.json，则加载工作空间的
+			if (this.workspaceStoragePath && fs.existsSync(this.workspaceStoragePath)) {
+				const data = fs.readFileSync(this.workspaceStoragePath, 'utf8');
+				this.workspaceReferences = JSON.parse(data);
+				console.log(`Loaded workspace references from: ${this.workspaceStoragePath}`);
+			} else {
+				this.workspaceReferences = [];
+			}
+			
+			// 根据当前数据源设置主引用列表
+			this.updateMainReferences();
 		} catch (error) {
 			console.error('Failed to load references:', error);
+			this.globalReferences = [];
+			this.workspaceReferences = [];
 			this.references = [];
+		}
+	}
+	
+	// 更新主引用列表
+	private updateMainReferences(): void {
+		// 如果强制使用全局存储，或者工作空间没有 references.json，则使用全局引用
+		if (this.forceUseGlobal || !this.workspaceStoragePath) {
+			this.references = [...this.globalReferences];
+		} else {
+			// 否则使用工作空间引用
+			this.references = [...this.workspaceReferences];
 		}
 	}
 
@@ -96,6 +115,9 @@ class ReferenceDataManager {
 				fs.writeFileSync(this.workspaceStoragePath, JSON.stringify(this.references, null, 2), 'utf8');
 				console.log(`Saved references to workspace: ${this.workspaceStoragePath}`);
 			}
+			
+			// 重新加载引用数据以保持同步
+			this.loadReferences();
 		} catch (error) {
 			console.error('Failed to save references:', error);
 		}
@@ -118,6 +140,16 @@ class ReferenceDataManager {
 	// 获取所有引用项
 	getReferences(): ReferenceItem[] {
 		return [...this.references];
+	}
+	
+	// 获取全局引用项
+	getGlobalReferences(): ReferenceItem[] {
+		return [...this.globalReferences];
+	}
+	
+	// 获取工作空间引用项
+	getWorkspaceReferences(): ReferenceItem[] {
+		return [...this.workspaceReferences];
 	}
 
 	// 更新引用项顺序
@@ -263,8 +295,8 @@ class ReferenceDataManager {
 		// 设置强制使用全局存储的标志
 		this.forceUseGlobal = useGlobal;
 
-		// 重新加载数据
-		this.loadReferences();
+		// 更新主引用列表
+		this.updateMainReferences();
 
 		// 返回成功消息
 		const newDataSource = this.getDataSourceType();
@@ -285,6 +317,7 @@ class ReferenceDataManager {
 class FileRefTagsViewProvider implements vscode.WebviewViewProvider {
 	private _webviewView?: vscode.WebviewView;
 	private _dataManager: ReferenceDataManager;
+	private _showAllReferences: boolean = false; // 是否显示全部引用
 
 	constructor(private readonly _extensionUri: vscode.Uri, dataManager: ReferenceDataManager) {
 		this._dataManager = dataManager;
@@ -332,6 +365,9 @@ class FileRefTagsViewProvider implements vscode.WebviewViewProvider {
 						this._dataManager.updateReferenceTitle(message.id, message.title);
 						this._sendReferences();
 						return;
+					case 'toggleShowAllReferences':
+						this.toggleShowAllReferences();
+						return;
 				}
 			},
 			undefined,
@@ -369,17 +405,68 @@ class FileRefTagsViewProvider implements vscode.WebviewViewProvider {
 	// 发送引用数据到webview
 	private _sendReferences(): void {
 		if (this._webviewView) {
+			const currentReferences = this._dataManager.getReferences();
+			const globalReferences = this._dataManager.getGlobalReferences();
+			const workspaceReferences = this._dataManager.getWorkspaceReferences();
+			const dataSourceType = this._dataManager.getDataSourceType();
+			const hasWorkspaceFile = this._dataManager.getWorkspaceStoragePath() !== undefined;
+			
+			// 确定要显示的引用
+			let primaryReferences: ReferenceItem[] = [];
+			let secondaryReferences: ReferenceItem[] = [];
+			let primaryLabel = '';
+			let secondaryLabel = '';
+			
+			if (dataSourceType.type === 'global') {
+				// 当前是全局引用，显示全局引用
+				primaryReferences = globalReferences;
+				primaryLabel = '全局引用';
+				
+				// 如果显示全部且存在工作空间引用，则显示工作空间引用
+				if (this._showAllReferences && workspaceReferences.length > 0) {
+					secondaryReferences = workspaceReferences;
+					secondaryLabel = '工作空间引用';
+				}
+			} else {
+				// 当前是工作空间引用，显示工作空间引用
+				primaryReferences = workspaceReferences;
+				primaryLabel = '工作空间引用';
+				
+				// 如果显示全部，则显示全局引用
+				if (this._showAllReferences) {
+					secondaryReferences = globalReferences;
+					secondaryLabel = '全局引用';
+				}
+			}
+			
 			this._webviewView.webview.postMessage({
 				command: 'updateReferences',
-				references: this._dataManager.getReferences()
+				primaryReferences: primaryReferences,
+				secondaryReferences: secondaryReferences,
+				primaryLabel: primaryLabel,
+				secondaryLabel: secondaryLabel,
+				showAllReferences: this._showAllReferences,
+				currentDataSource: dataSourceType.type,
+				hasWorkspaceFile: hasWorkspaceFile
 			});
 		}
 	}
 
 	// 跳转到引用位置
 	private async _jumpToReference(id: string): Promise<void> {
-		const references = this._dataManager.getReferences();
-		const reference = references.find(r => r.id === id);
+		// 首先从当前引用中查找
+		let reference = this._dataManager.getReferences().find(r => r.id === id);
+		
+		// 如果没找到，从全局引用中查找
+		if (!reference) {
+			reference = this._dataManager.getGlobalReferences().find(r => r.id === id);
+		}
+		
+		// 如果还没找到，从工作空间引用中查找
+		if (!reference) {
+			reference = this._dataManager.getWorkspaceReferences().find(r => r.id === id);
+		}
+		
 		if (!reference) {
 			return;
 		}
@@ -483,6 +570,12 @@ class FileRefTagsViewProvider implements vscode.WebviewViewProvider {
 
 	// 通知webview更新引用数据
 	notifyUpdate(): void {
+		this._sendReferences();
+	}
+
+	// 切换显示全部引用
+	toggleShowAllReferences(): void {
+		this._showAllReferences = !this._showAllReferences;
 		this._sendReferences();
 	}
 
