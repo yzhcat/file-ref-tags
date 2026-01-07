@@ -9,38 +9,115 @@ import { ReferenceItem } from './types/referenct';
 // 数据管理类
 class ReferenceDataManager {
 	private references: ReferenceItem[] = [];
+	private globalReferences: ReferenceItem[] = [];
+	private workspaceReferences: ReferenceItem[] = [];
 	private storagePath: string;
+	private workspaceStoragePath: string | undefined;
+	private forceUseGlobal: boolean = false; // 强制使用全局存储的标志
 
 	constructor(context: vscode.ExtensionContext) {
-		// 获取存储路径
-		if (context.storageUri) {
-			this.storagePath = path.join(context.storageUri?.fsPath, 'references.json');
-		} else { 
-			this.storagePath = path.join(context.globalStorageUri.fsPath, 'references.json');
-		}
+		// 获取全局存储路径
+		this.storagePath = path.join(context.globalStorageUri.fsPath, 'references.json');
 		// 确保存储目录存在
 		fs.mkdirSync(path.dirname(this.storagePath), { recursive: true });
+		
+		// 尝试获取工作空间存储路径
+		this.workspaceStoragePath = this.getWorkspaceStoragePath();
+		
 		// 加载数据
 		this.loadReferences();
+	}
+
+	// 获取工作空间存储路径
+	public getWorkspaceStoragePath(): string | undefined {
+		const workspaceFolders = vscode.workspace.workspaceFolders;
+		if (!workspaceFolders || workspaceFolders.length === 0) {
+			return undefined;
+		}
+
+		// 优先检查工作空间根目录下的 references.json
+		const workspaceRootPath = workspaceFolders[0].uri.fsPath;
+		const workspaceReferencesPath = path.join(workspaceRootPath, 'references.json');
+		
+		// 如果工作空间根目录下存在 references.json，则使用它
+		if (fs.existsSync(workspaceReferencesPath)) {
+			return workspaceReferencesPath;
+		}
+
+		// 否则检查 .vscode 目录下的 references.json
+		const vscodeDirPath = path.join(workspaceRootPath, '.vscode');
+		const vscodeReferencesPath = path.join(vscodeDirPath, 'references.json');
+		
+		// 确保 .vscode 目录存在
+		if (!fs.existsSync(vscodeDirPath)) {
+			return undefined;
+		}
+
+		// 如果 .vscode 目录下存在 references.json，则使用它
+		if (fs.existsSync(vscodeReferencesPath)) {
+			return vscodeReferencesPath;
+		}
+
+		return undefined;
 	}
 
 	// 加载引用数据
 	private loadReferences(): void {
 		try {
+			// 始终加载全局引用
 			if (fs.existsSync(this.storagePath)) {
 				const data = fs.readFileSync(this.storagePath, 'utf8');
-				this.references = JSON.parse(data);
+				this.globalReferences = JSON.parse(data);
+				console.log(`Loaded global references from: ${this.storagePath}`);
+			} else {
+				this.globalReferences = [];
 			}
+			
+			// 如果工作空间有 references.json，则加载工作空间的
+			if (this.workspaceStoragePath && fs.existsSync(this.workspaceStoragePath)) {
+				const data = fs.readFileSync(this.workspaceStoragePath, 'utf8');
+				this.workspaceReferences = JSON.parse(data);
+				console.log(`Loaded workspace references from: ${this.workspaceStoragePath}`);
+			} else {
+				this.workspaceReferences = [];
+			}
+			
+			// 根据当前数据源设置主引用列表
+			this.updateMainReferences();
 		} catch (error) {
 			console.error('Failed to load references:', error);
+			this.globalReferences = [];
+			this.workspaceReferences = [];
 			this.references = [];
+		}
+	}
+	
+	// 更新主引用列表
+	private updateMainReferences(): void {
+		// 如果强制使用全局存储，或者工作空间没有 references.json，则使用全局引用
+		if (this.forceUseGlobal || !this.workspaceStoragePath) {
+			this.references = [...this.globalReferences];
+		} else {
+			// 否则使用工作空间引用
+			this.references = [...this.workspaceReferences];
 		}
 	}
 
 	// 保存引用数据
 	private saveReferences(): void {
 		try {
-			fs.writeFileSync(this.storagePath, JSON.stringify(this.references, null, 2), 'utf8');
+			// 如果强制使用全局存储，或者工作空间没有 references.json，则保存到全局存储
+			if (this.forceUseGlobal || !this.workspaceStoragePath) {
+				fs.writeFileSync(this.storagePath, JSON.stringify(this.references, null, 2), 'utf8');
+				console.log(`Saved references to global storage: ${this.storagePath}`);
+			} else {
+				// 否则保存到工作空间
+				fs.writeFileSync(this.workspaceStoragePath, JSON.stringify(this.references, null, 2), 'utf8');
+				console.log(`Saved references to workspace: ${this.workspaceStoragePath}`);
+			}
+			
+			// 重新加载引用数据以保持同步
+			this.loadReferences();
 		} catch (error) {
 			console.error('Failed to save references:', error);
 		}
@@ -63,6 +140,16 @@ class ReferenceDataManager {
 	// 获取所有引用项
 	getReferences(): ReferenceItem[] {
 		return [...this.references];
+	}
+	
+	// 获取全局引用项
+	getGlobalReferences(): ReferenceItem[] {
+		return [...this.globalReferences];
+	}
+	
+	// 获取工作空间引用项
+	getWorkspaceReferences(): ReferenceItem[] {
+		return [...this.workspaceReferences];
 	}
 
 	// 更新引用项顺序
@@ -112,14 +199,135 @@ class ReferenceDataManager {
 
 	// 获取存储路径
 	getStoragePath(): string {
-		return this.storagePath;
+		// 如果强制使用全局存储，或者工作空间没有 references.json，则返回全局存储路径
+		if (this.forceUseGlobal || !this.workspaceStoragePath) {
+			return this.storagePath;
+		}
+		// 否则返回工作空间路径
+		return this.workspaceStoragePath;
 	}
-}
+
+	// 创建工作空间的 references.json 文件
+	createWorkspaceReferences(useVscodeDir: boolean = false): string | undefined {
+		const workspaceFolders = vscode.workspace.workspaceFolders;
+		if (!workspaceFolders || workspaceFolders.length === 0) {
+			vscode.window.showErrorMessage('没有打开的工作区');
+			return undefined;
+		}
+
+		const workspaceRootPath = workspaceFolders[0].uri.fsPath;
+		let workspaceReferencesPath: string;
+
+		if (useVscodeDir) {
+			// 在 .vscode 目录下创建 references.json
+			const vscodeDirPath = path.join(workspaceRootPath, '.vscode');
+			// 确保 .vscode 目录存在
+			if (!fs.existsSync(vscodeDirPath)) {
+				fs.mkdirSync(vscodeDirPath, { recursive: true });
+			}
+			workspaceReferencesPath = path.join(vscodeDirPath, 'references.json');
+		} else {
+			// 在工作区根目录下创建 references.json
+			workspaceReferencesPath = path.join(workspaceRootPath, 'references.json');
+		}
+
+		// 如果文件不存在，则创建空文件
+		if (!fs.existsSync(workspaceReferencesPath)) {
+			fs.writeFileSync(workspaceReferencesPath, JSON.stringify([], null, 2), 'utf8');
+		}
+
+		// 更新工作空间存储路径
+		this.workspaceStoragePath = workspaceReferencesPath;
+
+		// 如果全局存储中有数据，则复制到工作空间
+		if (fs.existsSync(this.storagePath)) {
+			try {
+				const globalData = fs.readFileSync(this.storagePath, 'utf8');
+				const globalReferences = JSON.parse(globalData);
+				
+				// 如果工作空间文件为空，则复制全局数据
+				const workspaceData = fs.readFileSync(workspaceReferencesPath, 'utf8');
+				const workspaceReferences = JSON.parse(workspaceData);
+				
+				if (workspaceReferences.length === 0) {
+					fs.writeFileSync(workspaceReferencesPath, globalData, 'utf8');
+					this.references = globalReferences;
+				}
+			} catch (error) {
+				console.error('Failed to copy global references to workspace:', error);
+			}
+		} else {
+			// 加载工作空间数据
+			this.loadReferences();
+		}
+
+		return workspaceReferencesPath;
+	}
+
+	// 刷新引用数据源
+	refreshDataSource(): void {
+		// 重新获取工作空间存储路径
+		this.workspaceStoragePath = this.getWorkspaceStoragePath();
+		
+		// 重新加载数据
+		this.loadReferences();
+		
+		// 输出当前使用的数据源
+		if (this.workspaceStoragePath) {
+			console.log(`刷新完成，当前使用工作空间数据源: ${this.workspaceStoragePath}`);
+		} else {
+			console.log(`刷新完成，当前使用全局数据源: ${this.storagePath}`);
+		}
+	}
+
+	// 获取当前使用的数据源类型
+	getDataSourceType(): { type: 'workspace' | 'global', path: string } {
+		if (this.forceUseGlobal || !this.workspaceStoragePath) {
+			return { type: 'global', path: this.storagePath };
+		} else {
+			return { type: 'workspace', path: this.workspaceStoragePath };
+		}
+	}
+
+	// 切换数据源
+	switchDataSource(useGlobal: boolean): { success: boolean, message: string } {
+		// 如果目标数据源与当前一致，则无需切换
+		const currentDataSource = this.getDataSourceType();
+		if ((useGlobal && currentDataSource.type === 'global') || (!useGlobal && currentDataSource.type === 'workspace')) {
+			return { success: false, message: '已经在使用指定的数据源' };
+		}
+
+		// 如果要切换到工作空间，但工作空间没有 references.json，则提示用户
+		if (!useGlobal && !this.workspaceStoragePath) {
+			return { success: false, message: '工作空间中没有 references.json 文件，无法切换到工作空间数据源' };
+		}
+
+		// 设置强制使用全局存储的标志
+		this.forceUseGlobal = useGlobal;
+
+		// 更新主引用列表
+		this.updateMainReferences();
+
+		// 返回成功消息
+		const newDataSource = this.getDataSourceType();
+		return { 
+			success: true, 
+			message: `已切换到${newDataSource.type === 'global' ? '全局' : '工作空间'}数据源: ${newDataSource.path}` 
+		};
+	}
+
+	// 检查是否强制使用全局存储
+	isForceUsingGlobal(): boolean {
+		return this.forceUseGlobal;
+	}
+
+	}
 
 // Webview视图提供器
 class FileRefTagsViewProvider implements vscode.WebviewViewProvider {
 	private _webviewView?: vscode.WebviewView;
 	private _dataManager: ReferenceDataManager;
+	private _showAllReferences: boolean = false; // 是否显示全部引用
 
 	constructor(private readonly _extensionUri: vscode.Uri, dataManager: ReferenceDataManager) {
 		this._dataManager = dataManager;
@@ -167,6 +375,9 @@ class FileRefTagsViewProvider implements vscode.WebviewViewProvider {
 						this._dataManager.updateReferenceTitle(message.id, message.title);
 						this._sendReferences();
 						return;
+					case 'toggleShowAllReferences':
+						this.toggleShowAllReferences();
+						return;
 				}
 			},
 			undefined,
@@ -204,17 +415,68 @@ class FileRefTagsViewProvider implements vscode.WebviewViewProvider {
 	// 发送引用数据到webview
 	private _sendReferences(): void {
 		if (this._webviewView) {
+			const currentReferences = this._dataManager.getReferences();
+			const globalReferences = this._dataManager.getGlobalReferences();
+			const workspaceReferences = this._dataManager.getWorkspaceReferences();
+			const dataSourceType = this._dataManager.getDataSourceType();
+			const hasWorkspaceFile = this._dataManager.getWorkspaceStoragePath() !== undefined;
+			
+			// 确定要显示的引用
+			let primaryReferences: ReferenceItem[] = [];
+			let secondaryReferences: ReferenceItem[] = [];
+			let primaryLabel = '';
+			let secondaryLabel = '';
+			
+			if (dataSourceType.type === 'global') {
+				// 当前是全局引用，显示全局引用
+				primaryReferences = globalReferences;
+				primaryLabel = '全局引用';
+				
+				// 如果显示全部且存在工作空间引用，则显示工作空间引用
+				if (this._showAllReferences && workspaceReferences.length > 0) {
+					secondaryReferences = workspaceReferences;
+					secondaryLabel = '工作空间引用';
+				}
+			} else {
+				// 当前是工作空间引用，显示工作空间引用
+				primaryReferences = workspaceReferences;
+				primaryLabel = '工作空间引用';
+				
+				// 如果显示全部，则显示全局引用
+				if (this._showAllReferences) {
+					secondaryReferences = globalReferences;
+					secondaryLabel = '全局引用';
+				}
+			}
+			
 			this._webviewView.webview.postMessage({
 				command: 'updateReferences',
-				references: this._dataManager.getReferences()
+				primaryReferences: primaryReferences,
+				secondaryReferences: secondaryReferences,
+				primaryLabel: primaryLabel,
+				secondaryLabel: secondaryLabel,
+				showAllReferences: this._showAllReferences,
+				currentDataSource: dataSourceType.type,
+				hasWorkspaceFile: hasWorkspaceFile
 			});
 		}
 	}
 
 	// 跳转到引用位置
 	private async _jumpToReference(id: string): Promise<void> {
-		const references = this._dataManager.getReferences();
-		const reference = references.find(r => r.id === id);
+		// 首先从当前引用中查找
+		let reference = this._dataManager.getReferences().find(r => r.id === id);
+		
+		// 如果没找到，从全局引用中查找
+		if (!reference) {
+			reference = this._dataManager.getGlobalReferences().find(r => r.id === id);
+		}
+		
+		// 如果还没找到，从工作空间引用中查找
+		if (!reference) {
+			reference = this._dataManager.getWorkspaceReferences().find(r => r.id === id);
+		}
+		
 		if (!reference) {
 			return;
 		}
@@ -464,6 +726,12 @@ class FileRefTagsViewProvider implements vscode.WebviewViewProvider {
 			vscode.window.showWarningMessage('代码片段已不是全局唯一');
 		}
 	}
+
+	// 切换是否显示全部引用
+	private toggleShowAllReferences(): void {
+		this._showAllReferences = !this._showAllReferences;
+		this._sendReferences();
+	}
 }
 
 // This method is called when your extension is activated
@@ -476,6 +744,29 @@ export function activate(context: vscode.ExtensionContext) {
 
 	// 初始化数据管理器
 	const dataManager = new ReferenceDataManager(context);
+
+	// 创建状态栏指示器
+	const dataSourceStatusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
+	dataSourceStatusBarItem.command = 'file-ref-tags.switchDataSource';
+	
+	// 更新状态栏指示器
+	const updateDataSourceStatusBar = () => {
+		const dataSourceInfo = dataManager.getDataSourceType();
+		const isForcedGlobal = dataManager.isForceUsingGlobal();
+		
+		if (dataSourceInfo.type === 'workspace') {
+			dataSourceStatusBarItem.text = '$(file-directory) WS';
+			dataSourceStatusBarItem.tooltip = `工作空间引用数据源: ${dataSourceInfo.path}`;
+		} else {
+			dataSourceStatusBarItem.text = isForcedGlobal ? '$(file-directory) GLO (强制)' : '$(file-directory) GLO';
+			dataSourceStatusBarItem.tooltip = `全局引用数据源: ${dataSourceInfo.path}${isForcedGlobal ? ' (强制使用)' : ''}`;
+		}
+		
+		dataSourceStatusBarItem.show();
+	};
+	
+	// 初始化状态栏
+	updateDataSourceStatusBar();
 
 	// 创建视图提供器
 	const webviewViewProvider = new FileRefTagsViewProvider(context.extensionUri, dataManager);
@@ -845,6 +1136,130 @@ export function activate(context: vscode.ExtensionContext) {
 	});
 
 	context.subscriptions.push(addCommentDisposable);
+
+	// 注册创建工作空间 references.json 文件的命令
+	const createWorkspaceReferencesDisposable = vscode.commands.registerCommand('file-ref-tags.createWorkspaceReferences', async () => {
+		const options = [
+			{ label: '在工作区根目录创建', value: false },
+			{ label: '在 .vscode 目录创建', value: true }
+		];
+		
+		const selectedOption = await vscode.window.showQuickPick(options, {
+			placeHolder: '选择创建位置'
+		});
+		
+		if (!selectedOption) {
+			return;
+		}
+		
+		const workspaceReferencesPath = dataManager.createWorkspaceReferences(selectedOption.value);
+		
+		if (workspaceReferencesPath) {
+			vscode.window.showInformationMessage(`已创建工作空间引用文件: ${workspaceReferencesPath}`);
+			// 通知webview更新
+			webviewViewProvider.notifyUpdate();
+		}
+	});
+
+	context.subscriptions.push(createWorkspaceReferencesDisposable);
+
+	// 注册刷新数据源命令
+	const refreshDataSourceDisposable = vscode.commands.registerCommand('file-ref-tags.refreshDataSource', async () => {
+		// 刷新数据源
+		dataManager.refreshDataSource();
+		
+		// 获取当前数据源信息
+		const dataSourceInfo = dataManager.getDataSourceType();
+		
+		// 显示当前使用的数据源
+		const message = dataSourceInfo.type === 'workspace' 
+			? `已刷新，当前使用工作空间数据源: ${dataSourceInfo.path}`
+			: `已刷新，当前使用全局数据源: ${dataSourceInfo.path}`;
+			
+		vscode.window.showInformationMessage(message);
+		
+		// 更新状态栏
+		updateDataSourceStatusBar();
+		
+		// 通知webview更新
+		webviewViewProvider.notifyUpdate();
+	});
+
+	context.subscriptions.push(refreshDataSourceDisposable);
+
+	// 注册切换数据源命令
+	const switchDataSourceDisposable = vscode.commands.registerCommand('file-ref-tags.switchDataSource', async () => {
+		const currentDataSource = dataManager.getDataSourceType();
+		const isForcedGlobal = dataManager.isForceUsingGlobal();
+		
+		// 创建选项
+		const options = [];
+		
+		// 如果当前是工作空间，添加切换到全局的选项
+		if (currentDataSource.type === 'workspace') {
+			options.push({
+				label: '切换到全局数据源',
+				description: '使用全局存储的引用数据',
+				value: 'global'
+			});
+		}
+		
+		// 如果当前是全局，添加切换到工作空间的选项（仅当工作空间有 references.json 时）
+		if (currentDataSource.type === 'global') {
+			const workspaceStoragePath = dataManager.getWorkspaceStoragePath();
+			if (workspaceStoragePath) {
+				options.push({
+					label: '切换到工作空间数据源',
+					description: '使用工作空间的引用数据',
+					value: 'workspace'
+				});
+			}
+		}
+		
+		// 如果当前是强制全局，添加取消强制全局的选项（仅当工作空间有 references.json 时）
+		if (isForcedGlobal) {
+			const workspaceStoragePath = dataManager.getWorkspaceStoragePath();
+			if (workspaceStoragePath) {
+				options.push({
+					label: '取消强制全局，使用工作空间数据源',
+					description: '优先使用工作空间的引用数据',
+					value: 'workspace'
+				});
+			}
+		}
+		
+		// 如果没有选项，显示消息
+		if (options.length === 0) {
+			vscode.window.showInformationMessage('当前没有可切换的数据源');
+			return;
+		}
+		
+		// 显示选择对话框
+		const selectedOption = await vscode.window.showQuickPick(options, {
+			placeHolder: `当前数据源: ${currentDataSource.type === 'workspace' ? '工作空间' : '全局'} (${currentDataSource.path})`
+		});
+		
+		if (!selectedOption) {
+			return;
+		}
+		
+		// 切换数据源
+		const useGlobal = selectedOption.value === 'global';
+		const result = dataManager.switchDataSource(useGlobal);
+		
+		// 显示结果
+		if (result.success) {
+			vscode.window.showInformationMessage(result.message);
+			// 更新状态栏
+			updateDataSourceStatusBar();
+			// 通知webview更新
+			webviewViewProvider.notifyUpdate();
+		} else {
+			vscode.window.showWarningMessage(result.message);
+		}
+	});
+
+	context.subscriptions.push(switchDataSourceDisposable);
 
 	// 辅助函数：生成 vscode:// 链接
 	const generateVscodeLink = (filePath?: string, snippet?: string): string => {

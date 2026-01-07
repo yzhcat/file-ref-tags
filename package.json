@@ -2,7 +2,7 @@
   "name": "file-ref-tags",
   "displayName": "File Ref Tags",
   "description": "VSCode extension for managing and quickly accessing code references, allowing users to add files, code snippets, and comments to a reference panel for quick navigation.",
-  "version": "0.0.5",
+  "version": "0.0.6",
   "icon": "icon.png",
   "publisher": "LiRenTech",
   "repository": {
@@ -42,6 +42,21 @@
       {
         "command": "file-ref-tags.addComment",
         "title": "添加用户注释到面板",
+        "category": "FileRefTags"
+      },
+      {
+        "command": "file-ref-tags.createWorkspaceReferences",
+        "title": "创建工作空间引用文件",
+        "category": "FileRefTags"
+      },
+      {
+        "command": "file-ref-tags.refreshDataSource",
+        "title": "刷新引用数据源",
+        "category": "FileRefTags"
+      },
+      {
+        "command": "file-ref-tags.switchDataSource",
+        "title": "切换引用数据源",
         "category": "FileRefTags"
       },
       {
@@ -114,6 +129,18 @@
         {
           "command": "file-ref-tags.copyLinkWorkspacePathAndSnippet",
           "group": "file-ref-tags@9"
+        },
+        {
+          "command": "file-ref-tags.createWorkspaceReferences",
+          "group": "file-ref-tags@10"
+        },
+        {
+          "command": "file-ref-tags.refreshDataSource",
+          "group": "file-ref-tags@11"
+        },
+        {
+          "command": "file-ref-tags.switchDataSource",
+          "group": "file-ref-tags@12"
         }
       ]
     },
@@ -161,15 +188,15 @@
     ]
   },
   "scripts": {
-    "vscode:prepublish": "pnpm run package",
-    "compile": "pnpm run check-types && pnpm run lint && node esbuild.js",
+    "vscode:prepublish": "npm run package",
+    "compile": "npm run check-types && npm run lint && node esbuild.js",
     "watch": "npm-run-all -p watch:*",
     "watch:esbuild": "node esbuild.js --watch",
     "watch:tsc": "tsc --noEmit --watch --project tsconfig.json",
-    "package": "pnpm run check-types && pnpm run lint && node esbuild.js --production",
+    "package": "npm run check-types && npm run lint && node esbuild.js --production",
     "compile-tests": "tsc -p . --outDir out",
     "watch-tests": "tsc -p . -w --outDir out",
-    "pretest": "pnpm run compile-tests && pnpm run compile && pnpm run lint",
+    "pretest": "npm run compile-tests && npm run compile && npm run lint",
     "check-types": "tsc --noEmit",
     "lint": "eslint src",
     "test": "vscode-test"
