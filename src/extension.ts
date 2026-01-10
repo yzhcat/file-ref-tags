@@ -13,11 +13,26 @@ class ReferenceDataManager {
 	private storagePath: string;
 
 	constructor(context: vscode.ExtensionContext) {
-		// 获取存储路径
-		if (context.storageUri) {
-			this.storagePath = path.join(context.storageUri?.fsPath, 'references.json');
-		} else { 
-			this.storagePath = path.join(context.globalStorageUri.fsPath, 'references.json');
+		// 获取存储路径 - 优先使用工作空间本地存储
+		const workspaceFolders = vscode.workspace.workspaceFolders;
+		if (workspaceFolders && workspaceFolders.length > 0) {
+			// 存储在工作空间的 .vscode 目录下
+			const workspaceRoot = workspaceFolders[0].uri.fsPath;
+			const vscodeDir = path.join(workspaceRoot, '.vscode');
+			
+			// 确保 .vscode 目录存在
+			if (!fs.existsSync(vscodeDir)) {
+				fs.mkdirSync(vscodeDir, { recursive: true });
+			}
+			
+			this.storagePath = path.join(vscodeDir, 'file-ref-tags.json');
+		} else {
+			// 回退到全局存储
+			if (context.storageUri) {
+				this.storagePath = path.join(context.storageUri?.fsPath, 'references.json');
+			} else {
+				this.storagePath = path.join(context.globalStorageUri.fsPath, 'references.json');
+			}
 		}
 		// 确保存储目录存在
 		fs.mkdirSync(path.dirname(this.storagePath), { recursive: true });
